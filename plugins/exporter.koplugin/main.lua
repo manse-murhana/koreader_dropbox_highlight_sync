@@ -86,6 +86,7 @@ local targets = {
     readwise = require("target/readwise"),
     text = require("target/text"),
     xmnote = require("target/xmnote"),
+    dropbox = require("target/dropbox"),
 }
 
 local function genExportersTable(path)

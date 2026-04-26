@@ -3,10 +3,13 @@ local UIManager = require("ui/uimanager")
 local md = require("template/md")
 local _ = require("gettext")
 local T = require("ffi/util").template
+local SyncService = require("apps/cloudstorage/syncservice")
+local json = require("json")
+local InfoMessage = require("ui/widget/infomessage")
 
--- markdown exporter
-local MarkdownExporter = require("base"):new {
-    name = "markdown",
+-- dropbox markdown exporter
+local DropboxExporter = require("base"):new {
+    name = "Dropbox Markdown",
     extension = "md",
     mimetype = "text/markdown",
 
@@ -37,7 +40,7 @@ local formatter_buttons = {
     { _("Underline (with <u></u> tags)"), "underline_u_tag" },
 }
 
-function MarkdownExporter:editFormatStyle(drawer_style, label, touchmenu_instance)
+function DropboxExporter:editFormatStyle(drawer_style, label, touchmenu_instance)
     local radio_buttons = {}
     for _idx, v in ipairs(formatter_buttons) do
         table.insert(radio_buttons, {
@@ -59,13 +62,13 @@ function MarkdownExporter:editFormatStyle(drawer_style, label, touchmenu_instanc
     })
 end
 
-function MarkdownExporter:getMenuTable()
+function DropboxExporter:getMenuTable()
     local menu = {
-        text = _("Markdown"),
+        text = _("Dropbox Markdown"),
         checked_func = function() return self:isEnabled() end,
         sub_item_table = {
             {
-                text = _("Export to Markdown"),
+                text = _("Export to Markdown and upload to Dropbox"),
                 checked_func = function() return self:isEnabled() end,
                 callback = function() self:toggleEnabled() end,
             },
@@ -78,6 +81,16 @@ function MarkdownExporter:getMenuTable()
                 text = _("Format highlights based on style"),
                 checked_func = function() return self.settings.highlight_formatting end,
                 callback = function() self.settings.highlight_formatting = not self.settings.highlight_formatting end,
+            },
+            {
+                text = _("Cloud settings"),
+                callback = function()
+                    local sync_service = SyncService:new {}
+                    sync_service.onConfirm = function(server)
+                        self:onSyncServiceConfirm(server)
+                    end
+                    UIManager:show(sync_service)
+                end
             },
         },
         hold_callback = function(touchmenu_instance)
@@ -103,7 +116,17 @@ function MarkdownExporter:getMenuTable()
     return menu
 end
 
-function MarkdownExporter:export(t)
+function DropboxExporter:export(t)
+    -- get cloud server settings
+    local server_json = G_reader_settings:readSetting("cloud_server_object")
+    if not server_json or server_json == "" then
+        UIManager:show(InfoMessage:new {
+            text = T(_("No cloud destination set in settings.")),
+        })
+        return false
+    end
+    local server = json.decode(server_json)
+
     local path = self:getFilePath()
     local file = io.open(path, "w")
     if not file then return false end
@@ -117,13 +140,31 @@ function MarkdownExporter:export(t)
     end
     file:write("\n## \n_" .. T("Generated at: %1", self:getTimeStamp()) .. "_")
     file:close()
+    SyncService.sync(server, path, function() return true end)
     return true
 end
 
-function MarkdownExporter:share(t)
+function DropboxExporter:share(t)
     local tbl = md.prepareBookContent(t, self.settings.formatting_options, self.settings.highlight_formatting)
     table.insert(tbl, "\n_Generated at: " .. self:getTimeStamp() .. "_")
     self:shareText(table.concat(tbl, "\n"))
 end
 
-return MarkdownExporter
+function DropboxExporter:onSyncServiceConfirm(server)
+    self.save_server_settings(server)
+end
+
+function DropboxExporter.save_server_settings(server)
+    G_reader_settings:saveSetting("cloud_server_object", json.encode(server))
+    G_reader_settings:saveSetting("cloud_download_dir", server.url)
+    if server.type then
+        G_reader_settings:saveSetting("cloud_provider_type", server.type)
+    end
+    UIManager:show(InfoMessage:new {
+        text = T(_("Cloud destination set to:\n%1\nProvider: %2\nPlease restart KOReader for changes to take effect."),
+            server.url, server.type or "unknown"),
+    })
+    UIManager:close()
+end
+
+return DropboxExporter
